@@ -34,6 +34,16 @@ public final class H2JsonFunctions {
     private H2JsonFunctions() {}
 
     /**
+     * Unquote a JSON string, preserving scalars already unquoted by the H2 JSON_EXTRACT alias.
+     */
+    public static String jsonUnquote(String value) {
+        if (value == null || !value.startsWith("\"") || !value.endsWith("\"")) {
+            return value;
+        }
+        return JsonUtil.parse(value, String.class);
+    }
+
+    /**
      * Extracts a scalar value from a JSON object using a simple dot-separated object path.
      *
      * @param jsonBytes JSON value supplied by H2

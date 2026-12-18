@@ -19,6 +19,7 @@
 
 package com.alibaba.himarket.service.impl;
 
+import com.alibaba.himarket.converter.GatewayConfigConverter;
 import com.alibaba.himarket.core.constant.Resources;
 import com.alibaba.himarket.core.exception.BusinessException;
 import com.alibaba.himarket.core.exception.ErrorCode;
@@ -42,9 +43,11 @@ import com.alibaba.himarket.entity.Consumer;
 import com.alibaba.himarket.entity.ConsumerCredential;
 import com.alibaba.himarket.entity.Gateway;
 import com.alibaba.himarket.entity.ProductRef;
+import com.alibaba.himarket.repository.ConsumerRefRepository;
 import com.alibaba.himarket.repository.GatewayRepository;
 import com.alibaba.himarket.repository.ProductRefRepository;
 import com.alibaba.himarket.service.GatewayService;
+import com.alibaba.himarket.service.gateway.APIGOperator;
 import com.alibaba.himarket.service.gateway.GatewayOperator;
 import com.alibaba.himarket.support.common.Strings;
 import com.alibaba.himarket.support.consumer.ConsumerAuthConfig;
@@ -68,6 +71,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -75,8 +79,13 @@ import org.springframework.stereotype.Service;
 @Slf4j
 public class GatewayServiceImpl implements GatewayService, ApplicationContextAware {
 
+    private static final GatewayConfigConverter GATEWAY_CONFIG_CONVERTER =
+            new GatewayConfigConverter();
+
     private final GatewayRepository gatewayRepository;
+    private final ConsumerRefRepository consumerRefRepository;
     private final ProductRefRepository productRefRepository;
+    private final APIGOperator apigOperator;
 
     private Map<GatewayType, GatewayOperator> gatewayOperators;
 
@@ -131,6 +140,7 @@ public class GatewayServiceImpl implements GatewayService, ApplicationContextAwa
     }
 
     @Override
+    @Transactional
     public void updateGateway(String gatewayId, UpdateGatewayParam param) {
         Gateway gateway = findGateway(gatewayId);
         if (!Strings.equals(gateway.getGatewayName(), param.getGatewayName())) {
@@ -146,8 +156,23 @@ public class GatewayServiceImpl implements GatewayService, ApplicationContextAwa
                             });
         }
 
+        boolean updateApigConfig = param.getGatewayType().isAPIG() && param.getApigConfig() != null;
+        if (updateApigConfig) {
+            apigOperator.validateGatewayConfig(gateway.getGatewayId(), param.getApigConfig());
+        }
+
         param.update(gateway);
         gatewayRepository.saveAndFlush(gateway);
+
+        if (updateApigConfig) {
+            // Native updates bypass the attribute converter on ConsumerRef.gatewayConfig.
+            String encryptedGatewayConfig =
+                    GATEWAY_CONFIG_CONVERTER.convertToDatabaseColumn(buildGatewayConfig(gateway));
+            consumerRefRepository.updateGatewayConfig(
+                    gateway.getGatewayId(),
+                    gateway.getGatewayType().name(),
+                    encryptedGatewayConfig);
+        }
     }
 
     @Override
@@ -328,8 +353,10 @@ public class GatewayServiceImpl implements GatewayService, ApplicationContextAwa
 
     @Override
     public GatewayConfig getGatewayConfig(String gatewayId) {
-        Gateway gateway = findGateway(gatewayId);
+        return buildGatewayConfig(findGateway(gatewayId));
+    }
 
+    private GatewayConfig buildGatewayConfig(Gateway gateway) {
         return GatewayConfig.builder()
                 .gatewayType(gateway.getGatewayType())
                 .apigConfig(gateway.getApigConfig())

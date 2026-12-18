@@ -611,7 +611,9 @@ public class ConsumerServiceImpl implements ConsumerService {
         if (existingConsumerRef != null) {
             gwConsumerId = existingConsumerRef.getGwConsumerId();
 
-            if (!isConsumerExistsInGateway(gwConsumerId, gatewayConfig)) {
+            // APIG references were already verified with the current credentials.
+            if (!gatewayConfig.getGatewayType().isAPIG()
+                    && !isConsumerExistsInGateway(gwConsumerId, gatewayConfig)) {
                 log.warn(
                         "Gateway consumer is missing and will be recreated, gwConsumerId={},"
                                 + " gatewayType={}",
@@ -711,9 +713,13 @@ public class ConsumerServiceImpl implements ConsumerService {
 
     private ConsumerRef matchConsumerRef(String consumerId, GatewayConfig gatewayConfig) {
         GatewayType gatewayType = gatewayConfig.getGatewayType();
+        Sort sort =
+                gatewayType.isAPIG()
+                        ? Sort.by(Sort.Direction.ASC, "createAt", "id")
+                        : Sort.by(Sort.Direction.ASC, "id");
         List<ConsumerRef> consumeRefs =
                 consumerRefRepository.findAllByConsumerIdAndGatewayType(
-                        consumerId, gatewayType, Sort.by(Sort.Direction.ASC, "id"));
+                        consumerId, gatewayType, sort);
 
         for (ConsumerRef ref : consumeRefs) {
             GatewayConfig refGatewayConfig = ref.getGatewayConfig();
@@ -725,9 +731,14 @@ public class ConsumerServiceImpl implements ConsumerService {
                     switch (gatewayType) {
                         case APIG_API, APIG_AI -> {
                             APIGConfig apigConfig = gatewayConfig.getApigConfig();
+                            APIGConfig refApigConfig = refGatewayConfig.getApigConfig();
                             yield apigConfig != null
-                                    && apigConfig.matchesGatewayIdentity(
-                                            refGatewayConfig.getApigConfig());
+                                    && refApigConfig != null
+                                    && Strings.isNotBlank(apigConfig.getRegion())
+                                    && Strings.equals(
+                                            apigConfig.getRegion(), refApigConfig.getRegion())
+                                    && gatewayService.isConsumerExists(
+                                            ref.getGwConsumerId(), gatewayConfig);
                         }
                         case HIGRESS -> {
                             HigressConfig higressConfig = gatewayConfig.getHigressConfig();

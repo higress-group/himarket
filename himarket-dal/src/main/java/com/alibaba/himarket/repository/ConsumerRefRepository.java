@@ -23,6 +23,9 @@ import com.alibaba.himarket.entity.ConsumerRef;
 import com.alibaba.himarket.support.enums.GatewayType;
 import java.util.List;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface ConsumerRefRepository extends BaseRepository<ConsumerRef, Long> {
 
@@ -44,4 +47,27 @@ public interface ConsumerRefRepository extends BaseRepository<ConsumerRef, Long>
      */
     List<ConsumerRef> findAllByConsumerIdAndGatewayType(
             String consumerId, GatewayType gatewayType, Sort sort);
+
+    /**
+     * Update the configuration of consumer references bound to the specified gateway.
+     *
+     * @param gatewayId the gateway ID stored in the configuration
+     * @param gatewayType the persisted gateway type name
+     * @param encryptedGatewayConfig the JSON produced by GatewayConfigConverter
+     * @return the number of affected rows
+     */
+    @Modifying(clearAutomatically = true)
+    @Query(
+            value =
+                    """
+                    UPDATE consumer_ref
+                    SET gateway_config = :encryptedGatewayConfig
+                    WHERE gateway_type = :gatewayType
+                      AND JSON_UNQUOTE(JSON_EXTRACT(gateway_config, '$.gatewayId')) = :gatewayId
+                    """,
+            nativeQuery = true)
+    int updateGatewayConfig(
+            @Param("gatewayId") String gatewayId,
+            @Param("gatewayType") String gatewayType,
+            @Param("encryptedGatewayConfig") String encryptedGatewayConfig);
 }
