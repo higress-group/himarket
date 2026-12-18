@@ -44,6 +44,7 @@ import com.alibaba.himarket.support.consumer.HmacConfig;
 import com.alibaba.himarket.support.enums.APIGAPIType;
 import com.alibaba.himarket.support.enums.GatewayType;
 import com.alibaba.himarket.support.enums.ProductType;
+import com.alibaba.himarket.support.gateway.APIGConfig;
 import com.alibaba.himarket.support.gateway.GatewayConfig;
 import com.alibaba.himarket.support.product.APIGRefConfig;
 import com.alibaba.himarket.utils.JsonUtil;
@@ -103,6 +104,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -224,6 +226,37 @@ public class APIGOperator extends GatewayOperator<APIGClient> {
 
         int total = Math.toIntExact(response.getBody().getData().getTotalSize());
         return PageResult.of(gateways, page, size, total);
+    }
+
+    /**
+     * Verify access to the target gateway with the submitted credentials before saving them.
+     *
+     * @param gatewayId the target gateway ID
+     * @param apigConfig the submitted APIG configuration
+     */
+    public void validateGatewayConfig(String gatewayId, APIGConfig apigConfig) {
+        if (apigConfig == null || !apigConfig.validate()) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER, "Invalid APIG configuration");
+        }
+
+        APIGClient client = new APIGClient(apigConfig);
+        try {
+            GetGatewayRequest request = GetGatewayRequest.builder().gatewayId(gatewayId).build();
+            GetGatewayResponse response = client.execute(c -> c.getGateway(request)).join();
+            if (response == null
+                    || !Objects.equals(response.getStatusCode(), 200)
+                    || response.getBody() == null
+                    || response.getBody().getData() == null
+                    || !Strings.equals(gatewayId, response.getBody().getData().getGatewayId())) {
+                throw new BusinessException(
+                        ErrorCode.GATEWAY_ERROR, "Failed to verify APIG gateway configuration");
+            }
+        } catch (CompletionException e) {
+            throw new BusinessException(
+                    ErrorCode.GATEWAY_ERROR, e, "Failed to verify APIG gateway configuration");
+        } finally {
+            client.close();
+        }
     }
 
     protected String fetchGatewayEnv(Gateway gateway) {
